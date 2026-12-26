@@ -1,0 +1,283 @@
+name: CI & SemVer Android APK Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*.*.*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "SemVer bump type (auto uses Conventional Commits)"
+        type: choice
+        default: auto
+        options:
+          - auto
+          - patch
+          - minor
+          - major
+      api_base_url:
+        description: "Optional default API_BASE_URL baked into the APK"
+        type: string
+        default: ""
+
+permissions:
+  contents: write
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-ci:
+    name: Backend Tests (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+
+      - name: Sync dependencies & run tests
+        working-directory: backend
+        run: |
+          uv sync --python 3.12
+          uv run python tests/test_engine.py
+          uv run python tests/test_api.py
+
+  flutter-ci:
+    name: Flutter Analyze & Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Pub get, analyze & test
+        working-directory: frontend
+        run: |
+          flutter pub get
+          dart analyze --no-fatal-infos
+          flutter test
+
+  release-android-apk:
+    name: SemVer & Minimal arm64 APK Release
+    needs: [backend-ci, flutter-ci]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' && !contains(github.event.head_commit.message, '[skip release]'))
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Compute SemVer tag & build number
+        id: semver
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # If triggered directly by a vX.Y.Z tag, use that exact version
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+            VERSION="${TAG#v}"
+            CREATE_TAG="false"
+          else
+            LATEST_TAG="$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1 || true)"
+            if [[ -z "${LATEST_TAG}" ]]; then
+              VERSION="1.0.0"
+            else
+              BASE="${LATEST_TAG#v}"
+              IFS='.' read -r MAJOR MINOR PATCH <<< "${BASE}"
+              BUMP="${{ inputs.bump || 'auto' }}"
+
+              if [[ "${BUMP}" == "auto" ]]; then
+                COMMITS="$(git log "${LATEST_TAG}..HEAD" --pretty=format:'%s%n%b')"
+                if echo "${COMMITS}" | grep -qE 'BREAKING CHANGE|^[a-z]+(\([^)]+\))?!:'; then
+                  BUMP="major"
+                elif echo "${COMMITS}" | grep -qE '^feat(\([^)]+\))?:'; then
+                  BUMP="minor"
+                else
+                  BUMP="patch"
+                fi
+              fi
+
+              case "${BUMP}" in
+                major) MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0 ;;
+                minor) MINOR=$((MINOR + 1)); PATCH=0 ;;
+                patch) PATCH=$((PATCH + 1)) ;;
+              esac
+              VERSION="${MAJOR}.${MINOR}.${PATCH}"
+            fi
+            TAG="v${VERSION}"
+            CREATE_TAG="true"
+          fi
+
+          # Monotonic Android versionCode derived from SemVer (MMmmppbb)
+          IFS='.' read -r V_MAJ V_MIN V_PAT <<< "${VERSION}"
+          BUILD_NUM=$((V_MAJ * 10000 + V_MIN * 100 + V_PAT))
+          if [[ "${BUILD_NUM}" -lt 1 ]]; then
+            BUILD_NUM=1
+          fi
+
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "build_number=${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
+          echo "create_tag=${CREATE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved SemVer: ${TAG} (versionName=${VERSION}, versionCode=${BUILD_NUM})"
+
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure optional release keystore from secrets
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        working-directory: frontend/android
+        run: |
+          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > app/release-keystore.jks
+            cat <<EOF > key.properties
+          storePassword=${ANDROID_KEYSTORE_PASSWORD}
+          keyPassword=${ANDROID_KEY_PASSWORD}
+          keyAlias=${ANDROID_KEY_ALIAS}
+          storeFile=release-keystore.jks
+          EOF
+            echo "Configured release keystore from repository secrets."
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret set; using default signing config."
+          fi
+
+      - name: Build minimal arm64-v8a release APK
+        working-directory: frontend
+        env:
+          API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || '' }}
+        run: |
+          flutter pub get
+          EXTRA_DEFINES=()
+          if [[ -n "${API_BASE_URL}" ]]; then
+            EXTRA_DEFINES+=("--dart-define=API_BASE_URL=${API_BASE_URL}")
+          fi
+
+          flutter build apk --release \
+            --target-platform android-arm64 \
+            --build-name="${{ steps.semver.outputs.version }}" \
+            --build-number="${{ steps.semver.outputs.build_number }}" \
+            --obfuscate \
+            --split-debug-info=build/app/outputs/symbols \
+            --tree-shake-icons \
+            "${EXTRA_DEFINES[@]}"
+
+          APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
+          APK_DST="build/app/outputs/flutter-apk/dealpulse-jo-${{ steps.semver.outputs.tag }}-arm64-v8a.apk"
+          cp "${APK_SRC}" "${APK_DST}"
+
+          # Record exact APK size and SHA-256 checksum
+          SIZE_BYTES=$(stat -c%s "${APK_DST}")
+          SIZE_MB=$(awk "BEGIN {printf \"%.2f\", ${SIZE_BYTES}/1048576}")
+          (cd build/app/outputs/flutter-apk && sha256sum "dealpulse-jo-${{ steps.semver.outputs.tag }}-arm64-v8a.apk" > "SHA256SUMS.txt")
+          echo "apk_path=frontend/${APK_DST}" >> "${GITHUB_OUTPUT}"
+          echo "apk_size_mb=${SIZE_MB}" >> "${GITHUB_OUTPUT}"
+          echo "Built minimal arm64-v8a APK: ${APK_DST} (${SIZE_MB} MB)"
+        id: build_apk
+
+      - name: Push SemVer git tag
+        if: steps.semver.outputs.create_tag == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${{ steps.semver.outputs.tag }}" -m "Release ${{ steps.semver.outputs.tag }}"
+          git push origin "${{ steps.semver.outputs.tag }}"
+
+      - name: Publish GitHub Release with latest APK
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.semver.outputs.tag }}
+          name: "DealPulse JO ${{ steps.semver.outputs.tag }}"
+          make_latest: true
+          generate_release_notes: true
+          body: |
+            ### DealPulse JO `${{ steps.semver.outputs.tag }}` (Android `arm64-v8a`)
+
+            - **Target**: Modern 64-bit Android devices (`arm64-v8a`, Android 8.0+ / API 26+)
+            - **APK Size**: **${{ steps.build_apk.outputs.apk_size_mb }} MB** (R8 minified + resource-shrunk + Dart obfuscated + tree-shaken icons + compressed native libs)
+            - **Zero-AI Engine**: Deterministic Jordan 25-store live scraper + Temu bait vetter & Jordan Feb 2026 landed-cost calculator
+
+            > Tip: After installing, open **Settings (tune icon)** in the app to point the **Server URL** to your DealPulse JO backend.
+          files: |
+            ${{ steps.build_apk.outputs.apk_path }}
+            frontend/build/app/outputs/flutter-apk/SHA256SUMS.txt
+
+  deploy-pages:
+    name: Deploy Flutter Web to GitHub Pages
+    needs: [flutter-ci]
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build Flutter Web for GitHub Pages
+        working-directory: frontend
+        env:
+          API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || '' }}
+        run: |
+          flutter pub get
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          EXTRA_DEFINES=()
+          if [[ -n "${API_BASE_URL}" ]]; then
+            EXTRA_DEFINES+=("--dart-define=API_BASE_URL=${API_BASE_URL}")
+          fi
+
+          flutter build web --release \
+            --base-href "/${REPO_NAME}/" \
+            --tree-shake-icons \
+            "${EXTRA_DEFINES[@]}"
+
+          cp build/web/index.html build/web/404.html
+          touch build/web/.nojekyll
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: frontend/build/web
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
