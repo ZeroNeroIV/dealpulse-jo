@@ -17,10 +17,6 @@ on:
           - patch
           - minor
           - major
-      api_base_url:
-        description: "Optional default API_BASE_URL baked into the APK"
-        type: string
-        default: ""
 
 permissions:
   contents: write
@@ -32,24 +28,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  backend-ci:
-    name: Backend Tests (Python)
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-        with:
-          python-version: "3.12"
-
-      - name: Sync dependencies & run tests
-        working-directory: backend
-        run: |
-          uv sync --python 3.12
-          uv run python tests/test_engine.py
-          uv run python tests/test_api.py
-
   flutter-ci:
     name: Flutter Analyze & Tests
     runs-on: ubuntu-latest
@@ -71,7 +49,7 @@ jobs:
 
   release-android-apk:
     name: SemVer & Minimal arm64 APK Release
-    needs: [backend-ci, flutter-ci]
+    needs: [flutter-ci]
     if: >-
       github.event_name == 'workflow_dispatch' ||
       startsWith(github.ref, 'refs/tags/v') ||
@@ -88,7 +66,6 @@ jobs:
         run: |
           set -euo pipefail
 
-          # If triggered directly by a vX.Y.Z tag, use that exact version
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             TAG="${GITHUB_REF#refs/tags/}"
             VERSION="${TAG#v}"
@@ -124,7 +101,6 @@ jobs:
             CREATE_TAG="true"
           fi
 
-          # Monotonic Android versionCode derived from SemVer (MMmmppbb)
           IFS='.' read -r V_MAJ V_MIN V_PAT <<< "${VERSION}"
           BUILD_NUM=$((V_MAJ * 10000 + V_MIN * 100 + V_PAT))
           if [[ "${BUILD_NUM}" -lt 1 ]]; then
@@ -135,7 +111,6 @@ jobs:
           echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
           echo "build_number=${BUILD_NUM}" >> "${GITHUB_OUTPUT}"
           echo "create_tag=${CREATE_TAG}" >> "${GITHUB_OUTPUT}"
-          echo "Resolved SemVer: ${TAG} (versionName=${VERSION}, versionCode=${BUILD_NUM})"
 
       - name: Set up Java 21
         uses: actions/setup-java@v4
@@ -165,42 +140,29 @@ jobs:
           keyAlias=${ANDROID_KEY_ALIAS}
           storeFile=release-keystore.jks
           EOF
-            echo "Configured release keystore from repository secrets."
-          else
-            echo "No ANDROID_KEYSTORE_BASE64 secret set; using default signing config."
           fi
 
       - name: Build minimal arm64-v8a release APK
         working-directory: frontend
-        env:
-          API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || '' }}
         run: |
           flutter pub get
-          EXTRA_DEFINES=()
-          if [[ -n "${API_BASE_URL}" ]]; then
-            EXTRA_DEFINES+=("--dart-define=API_BASE_URL=${API_BASE_URL}")
-          fi
-
           flutter build apk --release \
             --target-platform android-arm64 \
             --build-name="${{ steps.semver.outputs.version }}" \
             --build-number="${{ steps.semver.outputs.build_number }}" \
             --obfuscate \
             --split-debug-info=build/app/outputs/symbols \
-            --tree-shake-icons \
-            "${EXTRA_DEFINES[@]}"
+            --tree-shake-icons
 
           APK_SRC="build/app/outputs/flutter-apk/app-release.apk"
           APK_DST="build/app/outputs/flutter-apk/dealpulse-jo-${{ steps.semver.outputs.tag }}-arm64-v8a.apk"
           cp "${APK_SRC}" "${APK_DST}"
 
-          # Record exact APK size and SHA-256 checksum
           SIZE_BYTES=$(stat -c%s "${APK_DST}")
           SIZE_MB=$(awk "BEGIN {printf \"%.2f\", ${SIZE_BYTES}/1048576}")
           (cd build/app/outputs/flutter-apk && sha256sum "dealpulse-jo-${{ steps.semver.outputs.tag }}-arm64-v8a.apk" > "SHA256SUMS.txt")
           echo "apk_path=frontend/${APK_DST}" >> "${GITHUB_OUTPUT}"
           echo "apk_size_mb=${SIZE_MB}" >> "${GITHUB_OUTPUT}"
-          echo "Built minimal arm64-v8a APK: ${APK_DST} (${SIZE_MB} MB)"
         id: build_apk
 
       - name: Push SemVer git tag
@@ -219,13 +181,12 @@ jobs:
           make_latest: true
           generate_release_notes: true
           body: |
-            ### DealPulse JO `${{ steps.semver.outputs.tag }}` (Android `arm64-v8a`)
+            ### DealPulse JO `${{ steps.semver.outputs.tag }}` (100% Standalone Flutter & Dart)
 
+            - **Zero Backend Required**: Everything runs directly on-device in pure Dart & Flutter.
             - **Target**: Modern 64-bit Android devices (`arm64-v8a`, Android 8.0+ / API 26+)
             - **APK Size**: **${{ steps.build_apk.outputs.apk_size_mb }} MB** (R8 minified + resource-shrunk + Dart obfuscated + tree-shaken icons + compressed native libs)
-            - **Zero-AI Engine**: Deterministic Jordan 25-store live scraper + Temu bait vetter & Jordan Feb 2026 landed-cost calculator
-
-            > Tip: After installing, open **Settings (tune icon)** in the app to point the **Server URL** to your DealPulse JO backend.
+            - **Features**: Live 25-store Jordan tech scraper, bundled 149 Amman & Irbid shops directory, Temu bait-variant vetter & Jordan Feb 2026 landed-cost math, and hourly auto-updating live deals tracker.
           files: |
             ${{ steps.build_apk.outputs.apk_path }}
             frontend/build/app/outputs/flutter-apk/SHA256SUMS.txt
@@ -255,21 +216,12 @@ jobs:
 
       - name: Build Flutter Web for GitHub Pages
         working-directory: frontend
-        env:
-          API_BASE_URL: ${{ inputs.api_base_url || vars.API_BASE_URL || '' }}
         run: |
           flutter pub get
           REPO_NAME="${GITHUB_REPOSITORY#*/}"
-          EXTRA_DEFINES=()
-          if [[ -n "${API_BASE_URL}" ]]; then
-            EXTRA_DEFINES+=("--dart-define=API_BASE_URL=${API_BASE_URL}")
-          fi
-
           flutter build web --release \
             --base-href "/${REPO_NAME}/" \
-            --tree-shake-icons \
-            "${EXTRA_DEFINES[@]}"
-
+            --tree-shake-icons
           cp build/web/index.html build/web/404.html
           touch build/web/.nojekyll
 

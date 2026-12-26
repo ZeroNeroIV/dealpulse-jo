@@ -42,6 +42,19 @@ class _TodayDealsScreenState extends State<TodayDealsScreen> {
         _watchlist = watch;
         _loading = false;
       });
+      // On first launch with empty local cache, automatically pull initial live deals
+      if (today.deals.isEmpty && _filterMode == 'all' && !_refreshing) {
+        _refreshing = true;
+        await widget.api.triggerRefresh(wait: true);
+        if (!mounted) return;
+        final fresh = await widget.api.getTodayDeals(filterMode: _filterMode);
+        if (!mounted) return;
+        setState(() {
+          _scheduler = fresh.scheduler;
+          _deals = fresh.deals;
+          _refreshing = false;
+        });
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {

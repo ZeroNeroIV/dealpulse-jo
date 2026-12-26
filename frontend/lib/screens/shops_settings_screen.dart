@@ -158,21 +158,14 @@ void showSettingsSheet({
   required ThemeMode themeMode,
   required ValueChanged<ThemeMode> onThemeModeChanged,
 }) {
-  final urlCtrl = TextEditingController(text: api.baseUrl);
   ThemeMode currentMode = themeMode;
 
   showModalBottomSheet<void>(
     context: context,
-    isScrollControlled: true,
     showDragHandle: true,
     builder: (ctx) => StatefulBuilder(
       builder: (ctx, setSheet) => Padding(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          4,
-          24,
-          MediaQuery.viewInsetsOf(ctx).bottom + 28,
-        ),
+        padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -200,28 +193,18 @@ void showSettingsSheet({
               },
             ),
             const SizedBox(height: 20),
-            Text('Server URL (for Mobile)', style: Theme.of(ctx).textTheme.labelLarge),
-            const SizedBox(height: 8),
             Row(
               children: [
-                Expanded(
-                  child: TextField(
-                    controller: urlCtrl,
-                    decoration: const InputDecoration(hintText: 'http://localhost:8000'),
-                  ),
-                ),
+                Icon(Icons.offline_bolt_outlined,
+                    size: 18, color: Theme.of(ctx).colorScheme.primary),
                 const SizedBox(width: 8),
-                FilledButton.tonal(
-                  onPressed: () async {
-                    await api.setBaseUrl(urlCtrl.text);
-                    if (ctx.mounted) {
-                      Navigator.pop(ctx);
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Server URL saved: ${api.baseUrl}')),
-                      );
-                    }
-                  },
-                  child: const Text('Save'),
+                Expanded(
+                  child: Text(
+                    '100% on-device Dart engine — no external backend server needed.',
+                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                        ),
+                  ),
                 ),
               ],
             ),
