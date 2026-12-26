@@ -124,7 +124,7 @@ jobs:
           channel: stable
           cache: true
 
-      - name: Configure optional release keystore from secrets
+      - name: Configure persistent release keystore from secrets
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -132,15 +132,18 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         working-directory: frontend/android
         run: |
-          if [[ -n "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
-            echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > app/release-keystore.jks
-            cat <<EOF > key.properties
+          if [[ -z "${ANDROID_KEYSTORE_BASE64:-}" ]]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 secret is missing! Refusing to build with ephemeral debug key."
+            exit 1
+          fi
+          echo "${ANDROID_KEYSTORE_BASE64}" | base64 -d > app/release-keystore.jks
+          cat <<EOF > key.properties
           storePassword=${ANDROID_KEYSTORE_PASSWORD}
           keyPassword=${ANDROID_KEY_PASSWORD}
           keyAlias=${ANDROID_KEY_ALIAS}
           storeFile=release-keystore.jks
           EOF
-          fi
+          echo "Configured persistent release keystore."
 
       - name: Build minimal arm64-v8a release APK
         working-directory: frontend
@@ -161,8 +164,11 @@ jobs:
           SIZE_BYTES=$(stat -c%s "${APK_DST}")
           SIZE_MB=$(awk "BEGIN {printf \"%.2f\", ${SIZE_BYTES}/1048576}")
           (cd build/app/outputs/flutter-apk && sha256sum "dealpulse-jo-${{ steps.semver.outputs.tag }}-arm64-v8a.apk" > "SHA256SUMS.txt")
+          CERT_SHA256=$(keytool -printcert -jarfile "${APK_DST}" | grep "SHA256:" | awk '{print $2}' | head -n 1 || echo "unknown")
+          echo "APK signing certificate SHA256: ${CERT_SHA256}"
           echo "apk_path=frontend/${APK_DST}" >> "${GITHUB_OUTPUT}"
           echo "apk_size_mb=${SIZE_MB}" >> "${GITHUB_OUTPUT}"
+          echo "cert_sha256=${CERT_SHA256}" >> "${GITHUB_OUTPUT}"
         id: build_apk
 
       - name: Push SemVer git tag
@@ -186,6 +192,7 @@ jobs:
             - **Zero Backend Required**: Everything runs directly on-device in pure Dart & Flutter.
             - **Target**: Modern 64-bit Android devices (`arm64-v8a`, Android 8.0+ / API 26+)
             - **APK Size**: **${{ steps.build_apk.outputs.apk_size_mb }} MB** (R8 minified + resource-shrunk + Dart obfuscated + tree-shaken icons + compressed native libs)
+            - **Release Signing Key (SHA-256)**: `${{ steps.build_apk.outputs.cert_sha256 }}` (persistent release keystore for seamless in-place upgrades)
             - **Features**: Live 25-store Jordan tech scraper, bundled 149 Amman & Irbid shops directory, Temu bait-variant vetter & Jordan Feb 2026 landed-cost math, and hourly auto-updating live deals tracker.
           files: |
             ${{ steps.build_apk.outputs.apk_path }}
