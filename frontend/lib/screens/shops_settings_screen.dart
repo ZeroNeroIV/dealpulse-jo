@@ -2,7 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../models/deal_models.dart';
 import '../services/api_client.dart';
+import '../theme/app_theme.dart';
 import '../widgets/deal_cards.dart';
+import '../widgets/glass_kit.dart';
 
 class ShopsDirectoryPage extends StatefulWidget {
   final ApiClient api;
@@ -51,100 +53,149 @@ class _ShopsDirectoryPageState extends State<ShopsDirectoryPage> {
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final textTheme = Theme.of(context).textTheme;
+    final ft = context.ft;
 
     return Scaffold(
-      appBar: AppBar(title: Text('Jordan Shops (${_shops.length})')),
-      body: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 10),
-                child: TextField(
-                  controller: _searchCtrl,
-                  onSubmitted: (_) => _load(),
-                  decoration: InputDecoration(
-                    hintText: 'Search shop, street, or repair...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      onPressed: _load,
-                      icon: const Icon(Icons.arrow_forward_rounded),
+      backgroundColor: ft.canvas,
+      appBar: AppBar(
+        title: Text('Jordan Shops (${_shops.length})'),
+      ),
+      body: AmbientBackdrop(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 880),
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: TextField(
+                    controller: _searchCtrl,
+                    onSubmitted: (_) => _load(),
+                    decoration: InputDecoration(
+                      hintText: 'Search shop, street, or repair...',
+                      prefixIcon: Icon(Icons.search_rounded, color: ft.emerald),
+                      suffixIcon: IconButton(
+                        onPressed: _load,
+                        icon: Icon(Icons.arrow_forward_rounded, color: ft.textSecondary),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              SizedBox(
-                height: 44,
-                child: ListView.separated(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  scrollDirection: Axis.horizontal,
-                  itemCount: _areas.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final area = _areas[i];
-                    return ChoiceChip(
-                      label: Text(area),
-                      selected: _selectedArea == area,
-                      onSelected: (_) {
-                        setState(() => _selectedArea = area);
-                        _load();
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 10),
-              Expanded(
-                child: _loading
-                    ? const Center(child: CircularProgressIndicator())
-                    : ListView.separated(
-                        padding: const EdgeInsets.fromLTRB(20, 4, 20, 28),
-                        itemCount: _shops.length,
-                        separatorBuilder: (_, _) => const Divider(),
-                        itemBuilder: (ctx, i) {
-                          final s = _shops[i];
-                          return ListTile(
-                            contentPadding:
-                                const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                            title: Text(
-                              s.shop,
-                              style: textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w600),
-                            ),
-                            subtitle: Text(
-                              '${s.area}${s.address.isNotEmpty ? ' · ${s.address}' : ''}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: textTheme.bodySmall
-                                  ?.copyWith(color: scheme.onSurfaceVariant),
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (s.phone.isNotEmpty)
-                                  IconButton(
-                                    tooltip: s.phone,
-                                    onPressed: () =>
-                                        openExternalUrl(ctx, 'tel:${s.phone}'),
-                                    icon: const Icon(Icons.call_outlined, size: 20),
-                                  ),
-                                if (s.website.isNotEmpty)
-                                  IconButton(
-                                    tooltip: s.website,
-                                    onPressed: () => openExternalUrl(ctx, s.website),
-                                    icon: const Icon(Icons.open_in_new_rounded, size: 20),
-                                  ),
-                              ],
-                            ),
-                          );
+                SizedBox(
+                  height: 38,
+                  child: ListView.separated(
+                    padding: const EdgeInsets.symmetric(horizontal: 20),
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _areas.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (_, i) {
+                      final area = _areas[i];
+                      final selected = _selectedArea == area;
+                      return GestureDetector(
+                        onTap: () {
+                          setState(() => _selectedArea = area);
+                          _load();
                         },
-                      ),
-              ),
-            ],
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 180),
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(999),
+                            color: selected ? ft.emeraldSoft : ft.surfaceCard,
+                            border: Border.all(
+                              color: selected
+                                  ? ft.emerald.withValues(alpha: 0.4)
+                                  : ft.hairline,
+                            ),
+                          ),
+                          child: Center(
+                            child: Text(
+                              area,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                                color: selected ? ft.emerald : ft.textSecondary,
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: _loading
+                      ? Center(
+                          child: CircularProgressIndicator(
+                              color: ft.emerald, strokeWidth: 2.5),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(20, 4, 20, 32),
+                          itemCount: _shops.length,
+                          itemBuilder: (ctx, i) {
+                            final s = _shops[i];
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 10),
+                              child: FintechCard(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 16, vertical: 13),
+                                borderRadius: 18,
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            s.shop,
+                                            style: TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: ft.textPrimary,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 3),
+                                          Text(
+                                            '${s.area}${s.address.isNotEmpty ? ' · ${s.address}' : ''}',
+                                            maxLines: 2,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              color: ft.textSecondary,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (s.phone.isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      GlassIconButton(
+                                        icon: Icons.call_rounded,
+                                        tooltip: s.phone,
+                                        accentColor: ft.emerald,
+                                        onPressed: () =>
+                                            openExternalUrl(ctx, 'tel:${s.phone}'),
+                                      ),
+                                    ],
+                                    if (s.website.isNotEmpty) ...[
+                                      const SizedBox(width: 8),
+                                      GlassIconButton(
+                                        icon: Icons.arrow_outward_rounded,
+                                        tooltip: s.website,
+                                        onPressed: () => openExternalUrl(ctx, s.website),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -160,57 +211,76 @@ void showSettingsSheet({
 }) {
   ThemeMode currentMode = themeMode;
 
-  showModalBottomSheet<void>(
+  showGlassSheet<void>(
     context: context,
-    showDragHandle: true,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setSheet) => Padding(
-        padding: const EdgeInsets.fromLTRB(24, 4, 24, 32),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Settings',
-              style: Theme.of(ctx)
-                  .textTheme
-                  .titleLarge
-                  ?.copyWith(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: 16),
-            Text('Theme', style: Theme.of(ctx).textTheme.labelLarge),
-            const SizedBox(height: 8),
-            SegmentedButton<ThemeMode>(
-              segments: const [
-                ButtonSegment(value: ThemeMode.system, label: Text('System')),
-                ButtonSegment(value: ThemeMode.light, label: Text('Light')),
-                ButtonSegment(value: ThemeMode.dark, label: Text('Dark')),
-              ],
-              selected: {currentMode},
-              onSelectionChanged: (s) {
-                setSheet(() => currentMode = s.first);
-                onThemeModeChanged(s.first);
-              },
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                Icon(Icons.offline_bolt_outlined,
-                    size: 18, color: Theme.of(ctx).colorScheme.primary),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    '100% on-device Dart engine — no external backend server needed.',
-                    style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
-                          color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                        ),
-                  ),
+      builder: (ctx, setSheet) {
+        final ft = ctx.ft;
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(22, 4, 22, 26),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Appearance & Engine',
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: ft.textPrimary,
+                  letterSpacing: -0.3,
                 ),
-              ],
-            ),
-          ],
-        ),
-      ),
+              ),
+              const SizedBox(height: 16),
+              Text('THEME MODE', style: FintechType.microLabel(ctx)),
+              const SizedBox(height: 10),
+              FintechSegmented<ThemeMode>(
+                items: const [
+                  (ThemeMode.system, 'System'),
+                  (ThemeMode.light, 'Light'),
+                  (ThemeMode.dark, 'Dark'),
+                ],
+                value: currentMode,
+                onChanged: (mode) {
+                  setSheet(() => currentMode = mode);
+                  onThemeModeChanged(mode);
+                },
+              ),
+              const SizedBox(height: 20),
+              FintechCard(
+                padding: const EdgeInsets.all(14),
+                backgroundColor: ft.surfaceElevated,
+                borderRadius: 16,
+                child: Row(
+                  children: [
+                    Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: ft.emeraldSoft,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(Icons.offline_bolt_rounded,
+                          size: 19, color: ft.emerald),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        '100% on-device Dart & Flutter engine — live 25-store Jordan scraper & Temu landed-cost math with zero external backend.',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          color: ft.textSecondary,
+                          height: 1.35,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     ),
   );
 }
