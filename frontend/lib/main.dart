@@ -9,6 +9,7 @@ import 'screens/temu_vetter_screen.dart';
 import 'screens/today_deals_screen.dart';
 import 'services/api_client.dart';
 import 'theme/app_theme.dart';
+import 'widgets/dealpulse_logo.dart';
 import 'widgets/glass_kit.dart';
 
 void main() async {
@@ -141,27 +142,8 @@ class _HomeShellState extends State<HomeShell> {
                           constraints: const BoxConstraints(maxWidth: 960),
                           child: Row(
                             children: [
-                              // Brand mark with live emerald pulse dot
-                              Container(
-                                width: 32,
-                                height: 32,
-                                decoration: BoxDecoration(
-                                  borderRadius: BorderRadius.circular(10),
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      ft.emerald,
-                                      ft.cyan,
-                                    ],
-                                  ),
-                                ),
-                                child: const Icon(
-                                  Icons.show_chart_rounded,
-                                  color: Colors.white,
-                                  size: 18,
-                                ),
-                              ),
+                              // Bespoke DealPulse JO vector emblem
+                              const DealPulseLogo(size: 34, borderRadius: 10),
                               const SizedBox(width: 10),
                               Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
